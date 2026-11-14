@@ -1,11 +1,11 @@
 <?php
 /**
- * Plugin Name:       Upaccn Health Check for IndexNow
+ * Plugin Name:       ModelGain Health Check for IndexNow
  * Description:       Diagnose IndexNow key access, host mismatches, and protocol responses before changing your indexing setup.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.9
  * Requires PHP:      7.4
- * Author:            upaccn
+ * Author:            ModelGain
  * Text Domain:       upaccn-health-check-for-indexnow
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'ADTODO_INDEXSENTRY_FILE', __FILE__ );
-define( 'ADTODO_INDEXSENTRY_VERSION', '0.1.0' );
+define( 'ADTODO_INDEXSENTRY_VERSION', '0.1.1' );
 
 require_once __DIR__ . '/src/class-key-route.php';
 require_once __DIR__ . '/src/class-health-checker.php';

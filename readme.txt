@@ -1,10 +1,10 @@
-=== Upaccn Health Check for IndexNow ===
+=== ModelGain Health Check for IndexNow ===
 Contributors: upaccn
 Tags: indexnow, bing, seo, indexing, site health
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -14,7 +14,7 @@ Check whether IndexNow can verify and accept a notification from your WordPress 
 
 IndexNow is easy to enable but difficult to troubleshoot when submissions fail, Bing Webmaster Tools looks stale, or a key cannot be verified.
 
-Upaccn Health Check for IndexNow adds a focused diagnostic screen under **Tools → IndexNow Health**. It does not replace your SEO or IndexNow submission plugin. Instead, it independently checks the protocol path so you can separate a WordPress/public-routing problem from an IndexNow response.
+ModelGain Health Check for IndexNow adds a focused diagnostic screen under **Tools → IndexNow Health**. It does not replace your SEO or IndexNow submission plugin. Instead, it independently checks the protocol path so you can separate a WordPress/public-routing problem from an IndexNow response.
 
 Version 0.1.0 can:
 
@@ -33,7 +33,7 @@ IndexNow acceptance does not guarantee crawling, indexing, ranking, or traffic. 
 
 == External services ==
 
-Upaccn Health Check for IndexNow uses the public IndexNow protocol only when an administrator explicitly clicks **Run live IndexNow test**. It does not contact IndexNow during installation, activation, normal page loads, or simply by opening the IndexNow Health screen.
+ModelGain Health Check for IndexNow uses the public IndexNow protocol only when an administrator explicitly clicks **Run live IndexNow test**. It does not contact IndexNow during installation, activation, normal page loads, or simply by opening the IndexNow Health screen.
 
 When the live test reaches the final protocol step, the plugin sends one HTTPS request to the generic IndexNow endpoint at `https://api.indexnow.org/indexnow`. The request contains:
 
@@ -54,7 +54,7 @@ Before contacting IndexNow, the live test also makes HTTPS requests to this Word
 == Installation ==
 
 1. Upload the plugin or install it from WordPress.org when available.
-2. Activate Upaccn Health Check for IndexNow from the Plugins screen.
+2. Activate ModelGain Health Check for IndexNow from the Plugins screen.
 3. Open **Tools → IndexNow Health** and run the live test when you want an end-to-end check.
 
 == Frequently Asked Questions ==
@@ -84,6 +84,9 @@ No. Activation and dashboard viewing are local-only. The explicit live test requ
 Only the public homepage URL, its hostname, the plugin-generated diagnostic key, and the public key-location URL required by the IndexNow protocol. See the External services section above for links to IndexNow documentation and terms/privacy information.
 
 == Changelog ==
+
+= 0.1.1 =
+* Unified the public plugin name and publisher branding under ModelGain. No change to plugin slug, settings, stored data, or behavior.
 
 = 0.1.0 =
 * Added local IndexNow health checks and a dedicated diagnostic key route.
