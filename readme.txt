@@ -4,7 +4,7 @@ Tags: indexnow, bing, seo, indexing, site health
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.1
+Stable tag: 1.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,7 +16,7 @@ IndexNow is easy to enable but difficult to troubleshoot when submissions fail, 
 
 ModelGain Health Check for IndexNow adds a focused diagnostic screen under **Tools → IndexNow Health**. It does not replace your SEO or IndexNow submission plugin. Instead, it independently checks the protocol path so you can separate a WordPress/public-routing problem from an IndexNow response.
 
-Version 0.1.0 can:
+The plugin can:
 
 * Show WordPress search-engine visibility and public URL consistency.
 * Create a dedicated diagnostic IndexNow key route without writing a physical file.
@@ -26,6 +26,7 @@ Version 0.1.0 can:
 * Send one administrator-triggered test notification for the homepage to the generic IndexNow endpoint when prerequisites pass.
 * Explain HTTP 200, 202, 400, 403, 422, 429, transport failures, and unexpected responses in plain language.
 * Copy a privacy-conscious support report without exposing the diagnostic key.
+* Show the last live test in **Tools → Site Health**, so a failed or outdated IndexNow check appears next to other site problems. The Site Health check only reads the saved result and sends no request.
 
 Nothing runs automatically. Opening the dashboard makes no outbound request. The live test only runs after an administrator explicitly clicks **Run live IndexNow test**.
 
@@ -61,7 +62,7 @@ Before contacting IndexNow, the live test also makes HTTPS requests to this Word
 
 = Does this replace the official IndexNow plugin or my SEO plugin? =
 
-No. This is a diagnostic utility. Version 0.1.0 does not automatically submit post or page changes.
+No. This is a diagnostic utility. It does not automatically submit post or page changes.
 
 = Does the live test submit my whole site? =
 
@@ -84,6 +85,10 @@ No. Activation and dashboard viewing are local-only. The explicit live test requ
 Only the public homepage URL, its hostname, the plugin-generated diagnostic key, and the public key-location URL required by the IndexNow protocol. See the External services section above for links to IndexNow documentation and terms/privacy information.
 
 == Changelog ==
+
+= 1.0.0 =
+* Added a Site Health check that shows the last live IndexNow test (passed, needs review, failed, older than 30 days or never run). It reads the saved result only and sends no request.
+* Clarified readme wording.
 
 = 0.1.1 =
 * Unified the public plugin name and publisher branding under ModelGain. No change to plugin slug, settings, stored data, or behavior.

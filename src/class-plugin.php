@@ -68,6 +68,7 @@ final class Plugin {
 
 		$this->key_route->register();
 		$this->admin_page->register();
+		( new Site_Health() )->register();
 	}
 
 	/**

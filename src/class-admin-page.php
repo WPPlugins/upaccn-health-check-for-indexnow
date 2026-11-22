@@ -18,7 +18,7 @@ final class Admin_Page {
 	/**
 	 * Admin page slug.
 	 */
-	private const PAGE_SLUG = 'upaccn-health-check-for-indexnow';
+	public const PAGE_SLUG = 'upaccn-health-check-for-indexnow';
 
 	/**
 	 * Health checker.
