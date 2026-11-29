@@ -4,7 +4,7 @@ Tags: indexnow, bing, seo, indexing, site health
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -85,6 +85,11 @@ No. Activation and dashboard viewing are local-only. The explicit live test requ
 Only the public homepage URL, its hostname, the plugin-generated diagnostic key, and the public key-location URL required by the IndexNow protocol. See the External services section above for links to IndexNow documentation and terms/privacy information.
 
 == Changelog ==
+
+= 1.0.1 =
+* Added canonical Plugin URI and Author URI headers so WordPress.org displays the product homepage link.
+* Packaging: excluded internal `STATE.md` from the release archive.
+* Security: restricted homepage probe redirects to same-origin targets only (`redirection => 0` manual bounded loop) and switched the IndexNow API probe to `wp_safe_remote_post()` with `redirection => 0`.
 
 = 1.0.0 =
 * Added a Site Health check that shows the last live IndexNow test (passed, needs review, failed, older than 30 days or never run). It reads the saved result only and sends no request.

@@ -179,29 +179,55 @@ final class Health_Checker {
 	 * @return array<string,mixed>
 	 */
 	private function probe_homepage( string $home_url ): array {
-		$response = wp_remote_get(
-			$home_url,
-			array(
-				'timeout'     => 8,
-				'redirection' => 3,
-				'user-agent'  => 'IndexNowHealthCheck/' . ADTODO_INDEXSENTRY_VERSION . '; ' . home_url( '/' ),
-			)
-		);
+		$current_url = $home_url;
+		$response    = null;
+		$code        = 0;
 
-		if ( is_wp_error( $response ) ) {
-			return array(
-				'status'  => 'Review',
-				'code'    => 0,
-				'noindex' => false,
-				'message' => sprintf(
-					/* translators: %s: WordPress HTTP error message. */
-					__( 'WordPress could not fetch the public homepage: %s', 'upaccn-health-check-for-indexnow' ),
-					$response->get_error_message()
-				),
+		for ( $hop = 0; $hop <= 3; $hop++ ) {
+			$response = wp_remote_get(
+				$current_url,
+				array(
+					'timeout'     => 8,
+					'redirection' => 0,
+					'user-agent'  => 'IndexNowHealthCheck/' . ADTODO_INDEXSENTRY_VERSION . '; ' . home_url( '/' ),
+				)
 			);
-		}
 
-		$code = wp_remote_retrieve_response_code( $response );
+			if ( is_wp_error( $response ) ) {
+				return array(
+					'status'  => 'Review',
+					'code'    => 0,
+					'noindex' => false,
+					'message' => sprintf(
+						/* translators: %s: WordPress HTTP error message. */
+						__( 'WordPress could not fetch the public homepage: %s', 'upaccn-health-check-for-indexnow' ),
+						$response->get_error_message()
+					),
+				);
+			}
+
+			$code = (int) wp_remote_retrieve_response_code( $response );
+			if ( ! in_array( $code, array( 301, 302, 303, 307, 308 ), true ) ) {
+				break;
+			}
+
+			$location = trim( (string) wp_remote_retrieve_header( $response, 'location' ) );
+			if ( '' === $location || 3 === $hop ) {
+				break;
+			}
+
+			$next_url = $this->resolve_same_origin_redirect( $current_url, $home_url, $location );
+			if ( '' === $next_url ) {
+				return array(
+					'status'  => 'Review',
+					'code'    => $code,
+					'noindex' => false,
+					'message' => __( 'The public homepage redirected to a different origin or disallowed destination, so the redirect was not followed.', 'upaccn-health-check-for-indexnow' ),
+				);
+			}
+
+			$current_url = $next_url;
+		}
 
 		if ( $code < 200 || $code >= 300 ) {
 			return array(
@@ -290,13 +316,14 @@ final class Health_Checker {
 			'urlList'     => array( $home_url ),
 		);
 
-		$response = wp_remote_post(
+		$response = wp_safe_remote_post(
 			self::ENDPOINT,
 			array(
-				'timeout'    => 10,
-				'headers'    => array( 'Content-Type' => 'application/json; charset=utf-8' ),
-				'body'       => wp_json_encode( $payload ),
-				'user-agent' => 'IndexNowHealthCheck/' . ADTODO_INDEXSENTRY_VERSION . '; ' . home_url( '/' ),
+				'timeout'     => 10,
+				'redirection' => 0,
+				'headers'     => array( 'Content-Type' => 'application/json; charset=utf-8' ),
+				'body'        => wp_json_encode( $payload ),
+				'user-agent'  => 'IndexNowHealthCheck/' . ADTODO_INDEXSENTRY_VERSION . '; ' . home_url( '/' ),
 			)
 		);
 
@@ -457,5 +484,67 @@ final class Health_Checker {
 	private function scheme( string $url ): string {
 		$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
 		return is_string( $scheme ) ? strtolower( $scheme ) : '';
+	}
+
+	/**
+	 * Resolve a redirect Location header only if it stays on the site's exact origin.
+	 *
+	 * Rejects cross-origin, different-port, credentialed, or non-HTTP(S) redirect targets
+	 * so homepage checks never follow redirects into internal or external hosts.
+	 *
+	 * @param string $current_url URL that returned the redirect.
+	 * @param string $home_url    Canonical site home URL.
+	 * @param string $location    Raw Location header value.
+	 * @return string Validated same-origin target URL, or empty string if disallowed.
+	 */
+	public function resolve_same_origin_redirect( string $current_url, string $home_url, string $location ): string {
+		$location = trim( $location );
+		if ( '' === $location || false !== strpos( $location, "\r" ) || false !== strpos( $location, "\n" ) ) {
+			return '';
+		}
+
+		$home_parts = wp_parse_url( $home_url );
+		if ( ! is_array( $home_parts ) || empty( $home_parts['scheme'] ) || empty( $home_parts['host'] ) ) {
+			return '';
+		}
+		$home_scheme = strtolower( (string) $home_parts['scheme'] );
+		$home_host   = strtolower( (string) $home_parts['host'] );
+		$home_port   = isset( $home_parts['port'] ) ? (int) $home_parts['port'] : ( 'https' === $home_scheme ? 443 : 80 );
+
+		if ( 0 === strpos( $location, '//' ) ) {
+			$candidate = $home_scheme . ':' . $location;
+		} elseif ( 0 === strpos( $location, '/' ) ) {
+			$port_part = isset( $home_parts['port'] ) ? ':' . (int) $home_parts['port'] : '';
+			$candidate = $home_scheme . '://' . $home_host . $port_part . $location;
+		} elseif ( false === strpos( $location, '://' ) ) {
+			$curr_parts = wp_parse_url( $current_url );
+			$base_path  = is_array( $curr_parts ) && isset( $curr_parts['path'] ) ? (string) $curr_parts['path'] : '/';
+			$dir        = rtrim( dirname( $base_path ), '/' );
+			$port_part  = isset( $home_parts['port'] ) ? ':' . (int) $home_parts['port'] : '';
+			$candidate  = $home_scheme . '://' . $home_host . $port_part . $dir . '/' . ltrim( $location, '/' );
+		} else {
+			$candidate = $location;
+		}
+
+		$target_parts = wp_parse_url( $candidate );
+		if ( ! is_array( $target_parts ) || empty( $target_parts['scheme'] ) || empty( $target_parts['host'] ) ) {
+			return '';
+		}
+		if ( isset( $target_parts['user'] ) || isset( $target_parts['pass'] ) ) {
+			return '';
+		}
+
+		$target_scheme = strtolower( (string) $target_parts['scheme'] );
+		$target_host   = strtolower( (string) $target_parts['host'] );
+		$target_port   = isset( $target_parts['port'] ) ? (int) $target_parts['port'] : ( 'https' === $target_scheme ? 443 : 80 );
+
+		if ( ! in_array( $target_scheme, array( 'http', 'https' ), true ) ) {
+			return '';
+		}
+		if ( $target_host !== $home_host || $target_port !== $home_port ) {
+			return '';
+		}
+
+		return $candidate;
 	}
 }
