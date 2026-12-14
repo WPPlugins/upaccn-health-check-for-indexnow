@@ -2,9 +2,9 @@
 Contributors: upaccn
 Tags: indexnow, bing, seo, indexing, site health
 Requires at least: 6.9
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 2.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -22,8 +22,9 @@ The plugin can:
 * Create a dedicated diagnostic IndexNow key route without writing a physical file.
 * Detect a small curated set of active plugins that may provide IndexNow functionality.
 * Verify that the diagnostic key route is publicly reachable and returns the expected plain-text value.
-* Check the public homepage for obvious `noindex` evidence.
-* Send one administrator-triggered test notification for the homepage to the generic IndexNow endpoint when prerequisites pass.
+* Test the homepage or one of your 20 most recently updated published posts or pages, so you can check the URL that is not showing up in Bing.
+* Check the tested page for obvious `noindex` evidence and for a canonical tag that points to a different URL, a common reason why a submitted page is never indexed.
+* Send one administrator-triggered test notification for the tested page to the generic IndexNow endpoint when prerequisites pass.
 * Explain HTTP 200, 202, 400, 403, 422, 429, transport failures, and unexpected responses in plain language.
 * Copy a privacy-conscious support report without exposing the diagnostic key.
 * Show the last live test in **Tools → Site Health**, so a failed or outdated IndexNow check appears next to other site problems. The Site Health check only reads the saved result and sends no request.
@@ -38,7 +39,7 @@ ModelGain Health Check for IndexNow uses the public IndexNow protocol only when 
 
 When the live test reaches the final protocol step, the plugin sends one HTTPS request to the generic IndexNow endpoint at `https://api.indexnow.org/indexnow`. The request contains:
 
-* the site's public homepage URL;
+* the public URL of the tested page (the homepage, or the published post or page you chose);
 * the public hostname derived from that URL;
 * a plugin-generated diagnostic key; and
 * the public URL where that diagnostic key can be verified.
@@ -66,11 +67,15 @@ No. This is a diagnostic utility. It does not automatically submit post or page 
 
 = Does the live test submit my whole site? =
 
-No. It submits only the public homepage URL, and only after the diagnostic key route and basic indexability prerequisites pass.
+No. It submits one URL: the homepage, or the single published post or page you chose, and only after the diagnostic key route and basic indexability prerequisites pass.
 
 = What does HTTP 200 mean? =
 
 It means the IndexNow endpoint received the notification. It does not guarantee that a search engine will crawl, index, rank, or display the page.
+
+= Why was my page skipped because of a canonical URL? =
+
+The page tells search engines that another URL is the main version, so search engines index that URL instead. Submitting the page would not help. Test the canonical URL, or correct the canonical setting in your SEO plugin. A URL with and without a trailing slash counts as two different URLs here, as it does for search engines.
 
 = Does this plugin read API keys from other plugins? =
 
@@ -78,13 +83,37 @@ No. It uses its own dedicated diagnostic key and does not read, export, or modif
 
 = Does the plugin send data automatically? =
 
-No. Activation and dashboard viewing are local-only. The explicit live test requests the plugin-owned key URL and public homepage, then sends one IndexNow notification only when prerequisites pass.
+No. Activation and dashboard viewing are local-only. The explicit live test requests the plugin-owned key URL and the tested page, then sends one IndexNow notification only when prerequisites pass.
 
 = What information is sent to IndexNow during a live test? =
 
-Only the public homepage URL, its hostname, the plugin-generated diagnostic key, and the public key-location URL required by the IndexNow protocol. See the External services section above for links to IndexNow documentation and terms/privacy information.
+Only the tested page URL, its hostname, the plugin-generated diagnostic key, and the public key-location URL required by the IndexNow protocol. See the External services section above for links to IndexNow documentation and terms/privacy information.
+
+== Screenshots ==
+
+1. Tools > IndexNow Health showing local routing checks, the virtual diagnostic key route, and detected IndexNow integrations.
+2. Latest live IndexNow test for a chosen page, with plain-language HTTP diagnostics and a copyable support report.
+3. Tools > Site Health displaying the saved IndexNow Health status check.
+
+== Upgrade Notice ==
+
+= 2.0.0 =
+Test the homepage or a recently updated published post or page, and see when a canonical tag sends search engines to a different URL. Your saved results and diagnostic key are kept.
 
 == Changelog ==
+
+= 2.0.0 =
+* New: choose the homepage or one of the 20 most recently updated published posts or pages for the live test. Drafts, private and password-protected content are never offered or sent.
+* New: canonical check. When the tested page names a different canonical URL, the test explains it and does not send an IndexNow request for the wrong URL.
+* The support report includes the tested page and any canonical mismatch.
+* Fixed: a canonical URL that differs only by a trailing slash now counts as a different URL, so the test no longer reports Healthy or sends the tested URL in that case.
+* Fixed: a redirect to a relative address such as ?lang=en is resolved against the page that redirected (for example /docs/guide?lang=en), as browsers do.
+* Fixed: redirects and relative canonical URLs are resolved by the URL standard (RFC 3986). A query that contains another address, such as ?return=https://..., stays on the same page, a canonical of #part keeps the page's query, and ./ and ../ segments are removed everywhere.
+* Security: the tested URL must be on the site's own origin before the first request, and IndexNow is only ever sent the final URL that was actually checked after same-origin redirects (never the original URL).
+* Tested with WordPress 7.2.
+* Fixed: screen readers now announce the support report field by its heading.
+* Fixed: canonical and robots tags are read with the WordPress HTML API, the way browsers read them. Tags inside HTML comments and look-alike attributes such as data-href are ignored, so they can no longer hide the page's real canonical URL or noindex directive. A robots meta value of "none" counts as noindex, and relative canonical URLs are resolved against the tested page.
+* Security: a redirect must keep the site's scheme as well as its host and port.
 
 = 1.0.1 =
 * Added canonical Plugin URI and Author URI headers so WordPress.org displays the product homepage link.

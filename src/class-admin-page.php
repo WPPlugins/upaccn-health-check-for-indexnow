@@ -132,7 +132,8 @@ final class Admin_Page {
 		}
 
 		check_admin_referer( 'indexsentry_run_probe' );
-		$this->checker->run_live_probe();
+		$post_id = isset( $_POST['indexsentry_target'] ) ? absint( wp_unslash( $_POST['indexsentry_target'] ) ) : 0;
+		$this->checker->run_live_probe( Health_Checker::is_testable_post( $post_id ) ? $post_id : 0 );
 
 		wp_safe_redirect( admin_url( 'tools.php?page=' . self::PAGE_SLUG . '&indexsentry_tested=1' ) );
 		exit;
@@ -154,6 +155,8 @@ final class Admin_Page {
 		$status_class = sanitize_html_class( strtolower( str_replace( ' ', '-', $status ) ) );
 		$integrations = isset( $baseline['potential_integrations'] ) && is_array( $baseline['potential_integrations'] ) ? $baseline['potential_integrations'] : array();
 		$report       = $this->support_report( $baseline, $last_probe );
+		$posts        = Health_Checker::testable_posts();
+		$last_target  = isset( $last_probe['target']['post_id'] ) ? absint( $last_probe['target']['post_id'] ) : 0;
 		?>
 		<div class="wrap indexsentry-wrap">
 			<div class="indexsentry-heading">
@@ -164,6 +167,15 @@ final class Admin_Page {
 				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 					<input type="hidden" name="action" value="indexsentry_run_probe">
 					<?php wp_nonce_field( 'indexsentry_run_probe' ); ?>
+					<p class="indexsentry-target">
+						<label for="indexsentry-target"><?php esc_html_e( 'Page to test', 'upaccn-health-check-for-indexnow' ); ?></label>
+						<select id="indexsentry-target" name="indexsentry_target">
+							<option value="0"><?php esc_html_e( 'Homepage', 'upaccn-health-check-for-indexnow' ); ?></option>
+							<?php foreach ( $posts as $item ) : ?>
+								<option value="<?php echo esc_attr( (string) $item['id'] ); ?>" <?php selected( $last_target, $item['id'] ); ?>><?php echo esc_html( '' !== $item['type'] ? $item['type'] . ': ' . $item['title'] : $item['title'] ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</p>
 					<?php submit_button( __( 'Run live IndexNow test', 'upaccn-health-check-for-indexnow' ), 'primary', 'submit', false ); ?>
 					<p class="description"><?php esc_html_e( 'This explicit action checks this site publicly and contacts the IndexNow endpoint only when prerequisites pass.', 'upaccn-health-check-for-indexnow' ); ?></p>
 				</form>
@@ -205,13 +217,17 @@ final class Admin_Page {
 
 			<section class="indexsentry-panel">
 				<h2><?php esc_html_e( 'Latest live test', 'upaccn-health-check-for-indexnow' ); ?></h2>
-				<p class="description"><?php esc_html_e( 'A live test makes two requests back to this site and, only when prerequisites pass, one request to the generic IndexNow endpoint. Nothing runs automatically.', 'upaccn-health-check-for-indexnow' ); ?></p>
+				<p class="description"><?php esc_html_e( 'A live test requests your homepage and the page you chose from this site (following same-site redirects) and, only when prerequisites pass, one request to the generic IndexNow endpoint for the page you chose. Nothing runs automatically.', 'upaccn-health-check-for-indexnow' ); ?></p>
 				<?php if ( empty( $last_probe ) ) : ?>
 					<p><?php esc_html_e( 'No live test has been run yet.', 'upaccn-health-check-for-indexnow' ); ?></p>
 				<?php else : ?>
 					<table class="widefat striped indexsentry-table"><tbody>
+						<?php $this->row( __( 'Tested page', 'upaccn-health-check-for-indexnow' ), isset( $last_probe['target']['url'] ) ? (string) $last_probe['target']['url'] : ( isset( $baseline['home_url'] ) ? (string) $baseline['home_url'] : '—' ) ); ?>
+						<?php if ( ! empty( $last_probe['target']['submitted_url'] ) ) : ?>
+							<?php $this->row( __( 'URL sent to IndexNow', 'upaccn-health-check-for-indexnow' ), (string) $last_probe['target']['submitted_url'] ); ?>
+						<?php endif; ?>
 						<?php $this->probe_row( __( 'Diagnostic key route', 'upaccn-health-check-for-indexnow' ), isset( $last_probe['route'] ) && is_array( $last_probe['route'] ) ? $last_probe['route'] : array() ); ?>
-						<?php $this->probe_row( __( 'Homepage indexability', 'upaccn-health-check-for-indexnow' ), isset( $last_probe['homepage'] ) && is_array( $last_probe['homepage'] ) ? $last_probe['homepage'] : array() ); ?>
+						<?php $this->probe_row( __( 'Page indexability', 'upaccn-health-check-for-indexnow' ), isset( $last_probe['homepage'] ) && is_array( $last_probe['homepage'] ) ? $last_probe['homepage'] : array() ); ?>
 						<?php $this->probe_row( __( 'IndexNow endpoint', 'upaccn-health-check-for-indexnow' ), isset( $last_probe['api'] ) && is_array( $last_probe['api'] ) ? $last_probe['api'] : array() ); ?>
 					</tbody></table>
 					<p class="description"><?php echo esc_html( $this->tested_at_label( $last_probe ) ); ?></p>
@@ -226,12 +242,12 @@ final class Admin_Page {
 			<section class="indexsentry-panel">
 				<div class="indexsentry-panel__heading">
 					<div>
-						<h2><?php esc_html_e( 'Support report', 'upaccn-health-check-for-indexnow' ); ?></h2>
+						<h2 id="indexsentry-support-report-title"><?php esc_html_e( 'Support report', 'upaccn-health-check-for-indexnow' ); ?></h2>
 						<p class="description"><?php esc_html_e( 'The diagnostic key value is deliberately excluded.', 'upaccn-health-check-for-indexnow' ); ?></p>
 					</div>
 					<button type="button" class="button" data-indexsentry-copy="#indexsentry-support-report"><?php esc_html_e( 'Copy report', 'upaccn-health-check-for-indexnow' ); ?></button>
 				</div>
-				<textarea id="indexsentry-support-report" class="large-text code indexsentry-report" rows="14" readonly><?php echo esc_textarea( $report ); ?></textarea>
+				<textarea id="indexsentry-support-report" aria-labelledby="indexsentry-support-report-title" class="large-text code indexsentry-report" rows="14" readonly><?php echo esc_textarea( $report ); ?></textarea>
 				<p class="indexsentry-copy-status" aria-live="polite"></p>
 			</section>
 		</div>
@@ -340,7 +356,14 @@ final class Admin_Page {
 			$lines[] = 'Overall: ' . ( isset( $probe['overall_status'] ) ? (string) $probe['overall_status'] : 'Unknown' );
 			$lines[] = 'Reason: ' . ( isset( $probe['overall_reason'] ) ? (string) $probe['overall_reason'] : '' );
 			$lines[] = $this->probe_report_line( 'Key route', isset( $probe['route'] ) && is_array( $probe['route'] ) ? $probe['route'] : array() );
-			$lines[] = $this->probe_report_line( 'Homepage', isset( $probe['homepage'] ) && is_array( $probe['homepage'] ) ? $probe['homepage'] : array() );
+			$lines[] = 'Tested page: ' . ( isset( $probe['target']['url'] ) ? (string) $probe['target']['url'] : 'homepage' );
+			if ( ! empty( $probe['target']['submitted_url'] ) ) {
+				$lines[] = 'URL sent to IndexNow: ' . (string) $probe['target']['submitted_url'];
+			}
+			$lines[] = $this->probe_report_line( 'Page', isset( $probe['homepage'] ) && is_array( $probe['homepage'] ) ? $probe['homepage'] : array() );
+			if ( ! empty( $probe['homepage']['canonical'] ) ) {
+				$lines[] = 'Canonical points to: ' . (string) $probe['homepage']['canonical'];
+			}
 			$lines[] = $this->probe_report_line( 'IndexNow', isset( $probe['api'] ) && is_array( $probe['api'] ) ? $probe['api'] : array() );
 		}
 

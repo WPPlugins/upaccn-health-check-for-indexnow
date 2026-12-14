@@ -74,28 +74,34 @@ final class Health_Checker {
 	/**
 	 * Run the explicit live test and persist only the most recent sanitized result.
 	 *
+	 * @param int $post_id Published post to test instead of the homepage, or 0 for the homepage.
 	 * @return array<string,mixed>
 	 */
-	public function run_live_probe(): array {
+	public function run_live_probe( int $post_id = 0 ): array {
 		$baseline = $this->baseline();
 		$key      = $this->key_route->ensure_key();
 		$key_url  = $this->key_route->key_url();
 		$home_url = isset( $baseline['home_url'] ) ? (string) $baseline['home_url'] : home_url( '/' );
+		$post_id  = self::is_testable_post( $post_id ) ? $post_id : 0;
+		$target   = 0 < $post_id ? (string) get_permalink( $post_id ) : $home_url;
 
 		$route_result    = $this->probe_key_route( $key_url, $key );
-		$homepage_result = $this->probe_homepage( $home_url );
+		$homepage_result = $this->probe_homepage( $target, $home_url );
 		$api_result      = array(
 			'status'  => 'Skipped',
 			'code'    => 0,
 			'message' => __( 'The IndexNow request was not sent because a prerequisite check needs attention.', 'upaccn-health-check-for-indexnow' ),
 		);
 
-		$can_submit = ! empty( $baseline['search_visible'] )
+		// Only the URL whose final response was checked is ever notified.
+		$verified_url = isset( $homepage_result['verified_url'] ) ? (string) $homepage_result['verified_url'] : '';
+		$can_submit   = ! empty( $baseline['search_visible'] )
 			&& 'Healthy' === (string) $route_result['status']
-			&& 'Healthy' === (string) $homepage_result['status'];
+			&& 'Healthy' === (string) $homepage_result['status']
+			&& '' !== $verified_url;
 
 		if ( $can_submit ) {
-			$api_result = $this->probe_indexnow( $home_url, $key, $key_url );
+			$api_result = $this->probe_indexnow( $verified_url, $key, $key_url );
 		}
 
 		$overall = $this->overall_status( $baseline, $route_result, $homepage_result, $api_result );
@@ -106,6 +112,11 @@ final class Health_Checker {
 			'route'          => $route_result,
 			'homepage'       => $homepage_result,
 			'api'            => $api_result,
+			'target'         => array(
+				'url'           => esc_url_raw( $target ),
+				'post_id'       => $post_id,
+				'submitted_url' => $can_submit ? esc_url_raw( $verified_url ) : '',
+			),
 		);
 
 		update_option( self::LAST_PROBE_OPTION, $result, false );
@@ -173,15 +184,26 @@ final class Health_Checker {
 	}
 
 	/**
-	 * Probe the homepage for obvious indexability blockers.
+	 * Probe the tested page for obvious indexability blockers.
 	 *
-	 * @param string $home_url Public homepage URL.
+	 * @param string $target_url Public URL of the tested page (homepage or a published post).
+	 * @param string $home_url   Public homepage URL, which defines the allowed origin.
 	 * @return array<string,mixed>
 	 */
-	private function probe_homepage( string $home_url ): array {
-		$current_url = $home_url;
+	private function probe_homepage( string $target_url, string $home_url ): array {
+		// The first request gets the same origin check as every redirect hop.
+		$current_url = $this->resolve_same_origin_redirect( $home_url, $home_url, $target_url );
 		$response    = null;
 		$code        = 0;
+
+		if ( '' === $current_url ) {
+			return array(
+				'status'  => 'Review',
+				'code'    => 0,
+				'noindex' => false,
+				'message' => __( 'The tested page is not on the same origin as the WordPress home URL, so it was not fetched and no IndexNow request was sent.', 'upaccn-health-check-for-indexnow' ),
+			);
+		}
 
 		for ( $hop = 0; $hop <= 3; $hop++ ) {
 			$response = wp_remote_get(
@@ -200,7 +222,7 @@ final class Health_Checker {
 					'noindex' => false,
 					'message' => sprintf(
 						/* translators: %s: WordPress HTTP error message. */
-						__( 'WordPress could not fetch the public homepage: %s', 'upaccn-health-check-for-indexnow' ),
+						__( 'WordPress could not fetch the tested page: %s', 'upaccn-health-check-for-indexnow' ),
 						$response->get_error_message()
 					),
 				);
@@ -222,7 +244,7 @@ final class Health_Checker {
 					'status'  => 'Review',
 					'code'    => $code,
 					'noindex' => false,
-					'message' => __( 'The public homepage redirected to a different origin or disallowed destination, so the redirect was not followed.', 'upaccn-health-check-for-indexnow' ),
+					'message' => __( 'The tested page redirected to a different origin or disallowed destination, so the redirect was not followed.', 'upaccn-health-check-for-indexnow' ),
 				);
 			}
 
@@ -236,7 +258,7 @@ final class Health_Checker {
 				'noindex' => false,
 				'message' => sprintf(
 					/* translators: %d: HTTP status code. */
-					__( 'The public homepage returned HTTP %d after WordPress followed redirects. Resolve the public response before treating IndexNow results as reliable.', 'upaccn-health-check-for-indexnow' ),
+					__( 'The tested page returned HTTP %d after WordPress followed redirects. Resolve the public response before treating IndexNow results as reliable.', 'upaccn-health-check-for-indexnow' ),
 					$code
 				),
 			);
@@ -253,48 +275,194 @@ final class Health_Checker {
 				'status'  => 'Review',
 				'code'    => $code,
 				'noindex' => true,
-				'message' => __( 'The public homepage exposes a noindex directive. The plugin will not send a live IndexNow notification while this blocker is present.', 'upaccn-health-check-for-indexnow' ),
+				'message' => __( 'The tested page exposes a noindex directive. The plugin will not send a live IndexNow notification while this blocker is present.', 'upaccn-health-check-for-indexnow' ),
+			);
+		}
+
+		$canonical = $this->canonical_url( $body, $current_url );
+		if ( '' !== $canonical && ! self::same_page( $canonical, $current_url ) ) {
+			return array(
+				'status'    => 'Review',
+				'code'      => $code,
+				'noindex'   => false,
+				'canonical' => $canonical,
+				'message'   => sprintf(
+					/* translators: %s: canonical URL found in the page. */
+					__( 'The tested page names a different canonical URL (%s). Search engines index the canonical URL, so the live IndexNow request was skipped. Test the canonical URL, or correct the canonical tag in your SEO plugin.', 'upaccn-health-check-for-indexnow' ),
+					$canonical
+				),
+			);
+		}
+
+		$message = __( 'The tested page is reachable, has no obvious robots noindex directive and does not point to a different canonical URL.', 'upaccn-health-check-for-indexnow' );
+		if ( ! self::same_page( $current_url, $target_url ) ) {
+			$message .= ' ' . sprintf(
+				/* translators: %s: URL reached after same-origin redirects. */
+				__( 'It redirects to %s; that final URL is the one that was checked and the one sent to IndexNow.', 'upaccn-health-check-for-indexnow' ),
+				$current_url
 			);
 		}
 
 		return array(
-			'status'  => 'Healthy',
-			'code'    => $code,
-			'noindex' => false,
-			'message' => __( 'The homepage is reachable and no obvious robots noindex directive was detected.', 'upaccn-health-check-for-indexnow' ),
+			'status'       => 'Healthy',
+			'code'         => $code,
+			'noindex'      => false,
+			'verified_url' => $current_url,
+			'message'      => $message,
 		);
 	}
 
 	/**
-	 * Detect a standard robots/bingbot meta noindex directive regardless of
-	 * attribute order. This intentionally avoids requiring the DOM extension.
+	 * First rel=canonical link in the page, resolved to an absolute URL.
+	 *
+	 * @param string $html     Page HTML.
+	 * @param string $page_url URL the HTML was fetched from.
+	 * @return string Absolute canonical URL, or empty string.
+	 */
+	private function canonical_url( string $html, string $page_url ): string {
+		// The HTML API reads attributes the way browsers do: comments are not tags, and
+		// data-href or data-rel are separate attributes from href and rel.
+		$tags = new \WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag( array( 'tag_name' => 'LINK' ) ) ) {
+			$rel = $tags->get_attribute( 'rel' );
+			if ( ! is_string( $rel ) || ! in_array( 'canonical', self::tokens( $rel ), true ) ) {
+				continue;
+			}
+			$href = $tags->get_attribute( 'href' );
+			if ( ! is_string( $href ) ) {
+				continue;
+			}
+			$value = trim( $href );
+			if ( '' === $value ) {
+				continue;
+			}
+			return esc_url_raw( self::resolve_reference( $page_url, $value ) );
+		}
+		return '';
+	}
+
+	/**
+	 * Whether two URLs name the same page.
+	 *
+	 * Scheme and host case, a default port, an empty path versus "/" and the fragment are ignored.
+	 * A trailing slash is not: /docs/guide and /docs/guide/ are different URLs to search engines.
+	 *
+	 * @param string $a First URL.
+	 * @param string $b Second URL.
+	 * @return bool
+	 */
+	public static function same_page( string $a, string $b ): bool {
+		$norm = static function ( string $url ): string {
+			$parts = wp_parse_url( $url );
+			if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+				return $url;
+			}
+			$scheme = strtolower( (string) ( $parts['scheme'] ?? '' ) );
+			$port   = isset( $parts['port'] ) ? (int) $parts['port'] : 0;
+			if ( ( 'https' === $scheme && 443 === $port ) || ( 'http' === $scheme && 80 === $port ) ) {
+				$port = 0;
+			}
+			$path = isset( $parts['path'] ) && '' !== $parts['path'] ? (string) $parts['path'] : '/';
+			return $scheme . '://' . strtolower( (string) $parts['host'] ) . ( $port ? ':' . $port : '' ) . $path . ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' );
+		};
+		return $norm( $a ) === $norm( $b );
+	}
+
+	/**
+	 * Whether a post can be offered for a live test: published, public, viewable and without a password.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return bool
+	 */
+	public static function is_testable_post( int $post_id ): bool {
+		if ( $post_id <= 0 ) {
+			return false;
+		}
+		$post = get_post( $post_id );
+		return $post instanceof \WP_Post
+			&& 'publish' === $post->post_status
+			&& '' === $post->post_password
+			&& is_post_type_viewable( $post->post_type );
+	}
+
+	/**
+	 * Recently published public posts and pages that can be tested.
+	 *
+	 * @param int $limit Maximum entries.
+	 * @return list<array{id:int, title:string, type:string}>
+	 */
+	public static function testable_posts( int $limit = 20 ): array {
+		$types = array_values( get_post_types( array( 'public' => true ), 'names' ) );
+		$types = array_values( array_diff( $types, array( 'attachment' ) ) );
+		$ids   = get_posts(
+			array(
+				'post_type'        => $types,
+				'post_status'      => 'publish',
+				'has_password'     => false,
+				'posts_per_page'   => $limit,
+				'orderby'          => 'modified',
+				'order'            => 'DESC',
+				'fields'           => 'ids',
+				'no_found_rows'    => true,
+				'suppress_filters' => false,
+			)
+		);
+		$out   = array();
+		foreach ( $ids as $id ) {
+			$id = (int) $id;
+			if ( ! self::is_testable_post( $id ) ) {
+				continue;
+			}
+			$type  = get_post_type_object( (string) get_post_type( $id ) );
+			$out[] = array(
+				'id'    => $id,
+				'title' => '' !== get_the_title( $id ) ? wp_strip_all_tags( get_the_title( $id ) ) : __( '(no title)', 'upaccn-health-check-for-indexnow' ),
+				'type'  => $type ? (string) $type->labels->singular_name : '',
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * Detect a robots or bingbot meta tag with a noindex (or none) directive.
+	 *
+	 * Uses the WordPress HTML API, so attribute order, quoting, comments and
+	 * look-alike attributes such as data-content are handled as browsers do.
 	 *
 	 * @param string $html Homepage HTML.
 	 * @return bool
 	 */
 	private function contains_meta_noindex( string $html ): bool {
-		preg_match_all( '/<meta\b[^>]*>/i', $html, $matches );
-
-		if ( empty( $matches[0] ) ) {
-			return false;
-		}
-
-		foreach ( $matches[0] as $meta ) {
-			$robots_name = 1 === preg_match( '/\bname\s*=\s*(?:"(?:robots|bingbot)"|\'(?:robots|bingbot)\'|(?:robots|bingbot))(?=\s|\/?>)/i', $meta );
-			$noindex     = 1 === preg_match( '/\bcontent\s*=\s*(?:"[^"]*\bnoindex\b[^"]*"|\'[^\']*\bnoindex\b[^\']*\'|[^\s>]*\bnoindex\b[^\s>]*)/i', $meta );
-
-			if ( $robots_name && $noindex ) {
+		$tags = new \WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag( array( 'tag_name' => 'META' ) ) ) {
+			$name    = $tags->get_attribute( 'name' );
+			$content = $tags->get_attribute( 'content' );
+			if ( ! is_string( $name ) || ! is_string( $content ) || ! in_array( strtolower( trim( $name ) ), array( 'robots', 'bingbot' ), true ) ) {
+				continue;
+			}
+			$directives = self::tokens( $content );
+			if ( in_array( 'noindex', $directives, true ) || in_array( 'none', $directives, true ) ) {
 				return true;
 			}
 		}
-
 		return false;
+	}
+
+	/**
+	 * Lower-case tokens of an attribute value separated by spaces or commas.
+	 *
+	 * @param string $value Attribute value.
+	 * @return string[]
+	 */
+	private static function tokens( string $value ): array {
+		$parts = preg_split( '/[\s,]+/', strtolower( $value ), -1, PREG_SPLIT_NO_EMPTY );
+		return is_array( $parts ) ? $parts : array();
 	}
 
 	/**
 	 * Submit one diagnostic notification to the generic IndexNow endpoint.
 	 *
-	 * @param string $home_url Public homepage URL.
+	 * @param string $home_url Public URL to notify (homepage or tested post).
 	 * @param string $key Diagnostic key.
 	 * @param string $key_url Public key URL.
 	 * @return array<string,mixed>
@@ -404,14 +572,14 @@ final class Health_Checker {
 		if ( ! empty( $homepage['noindex'] ) ) {
 			return array(
 				'status' => 'Review',
-				'reason' => __( 'The homepage currently asks search engines not to index it, so the live IndexNow request was skipped.', 'upaccn-health-check-for-indexnow' ),
+				'reason' => __( 'The tested page currently asks search engines not to index it, so the live IndexNow request was skipped.', 'upaccn-health-check-for-indexnow' ),
 			);
 		}
 
 		if ( 'Healthy' !== (string) $homepage['status'] ) {
 			return array(
 				'status' => 'Review',
-				'reason' => isset( $homepage['message'] ) ? (string) $homepage['message'] : __( 'The public homepage prerequisite needs attention, so the live IndexNow request was skipped.', 'upaccn-health-check-for-indexnow' ),
+				'reason' => isset( $homepage['message'] ) ? (string) $homepage['message'] : __( 'The tested page needs attention, so the live IndexNow request was skipped.', 'upaccn-health-check-for-indexnow' ),
 			);
 		}
 
@@ -511,19 +679,9 @@ final class Health_Checker {
 		$home_host   = strtolower( (string) $home_parts['host'] );
 		$home_port   = isset( $home_parts['port'] ) ? (int) $home_parts['port'] : ( 'https' === $home_scheme ? 443 : 80 );
 
-		if ( 0 === strpos( $location, '//' ) ) {
-			$candidate = $home_scheme . ':' . $location;
-		} elseif ( 0 === strpos( $location, '/' ) ) {
-			$port_part = isset( $home_parts['port'] ) ? ':' . (int) $home_parts['port'] : '';
-			$candidate = $home_scheme . '://' . $home_host . $port_part . $location;
-		} elseif ( false === strpos( $location, '://' ) ) {
-			$curr_parts = wp_parse_url( $current_url );
-			$base_path  = is_array( $curr_parts ) && isset( $curr_parts['path'] ) ? (string) $curr_parts['path'] : '/';
-			$dir        = rtrim( dirname( $base_path ), '/' );
-			$port_part  = isset( $home_parts['port'] ) ? ':' . (int) $home_parts['port'] : '';
-			$candidate  = $home_scheme . '://' . $home_host . $port_part . $dir . '/' . ltrim( $location, '/' );
-		} else {
-			$candidate = $location;
+		$candidate = self::resolve_reference( $current_url, $location );
+		if ( '' === $candidate ) {
+			return '';
 		}
 
 		$target_parts = wp_parse_url( $candidate );
@@ -541,10 +699,96 @@ final class Health_Checker {
 		if ( ! in_array( $target_scheme, array( 'http', 'https' ), true ) ) {
 			return '';
 		}
-		if ( $target_host !== $home_host || $target_port !== $home_port ) {
+		if ( $target_scheme !== $home_scheme || $target_host !== $home_host || $target_port !== $home_port ) {
 			return '';
 		}
 
 		return $candidate;
+	}
+
+	/**
+	 * Resolve a URI reference against an absolute base URL (RFC 3986 section 5.2).
+	 *
+	 * A reference is absolute only when it starts with a scheme, so "?return=https://..." stays
+	 * a same-page query. Dot segments are removed from every resolved path.
+	 *
+	 * @param string $base      Absolute base URL.
+	 * @param string $reference URI reference.
+	 * @return string Absolute URL, or empty string when the base is not absolute.
+	 */
+	public static function resolve_reference( string $base, string $reference ): string {
+		$reference = trim( $reference );
+		if ( 1 === preg_match( '#^[A-Za-z][A-Za-z0-9+.\-]*:#', $reference ) ) {
+			return self::clean_absolute( $reference );
+		}
+		if ( 1 !== preg_match( '#^([A-Za-z][A-Za-z0-9+.\-]*:)(//[^/?\#]*)([^?\#]*)(\?[^\#]*)?#', $base, $b ) ) {
+			return '';
+		}
+		$scheme = $b[1];
+		$origin = $b[1] . $b[2];
+		$path   = '' === $b[3] ? '/' : $b[3];
+		$query  = isset( $b[4] ) ? $b[4] : '';
+		if ( 0 === strpos( $reference, '//' ) ) {
+			return self::clean_absolute( $scheme . $reference );
+		}
+		if ( '' === $reference ) {
+			return $origin . $path . $query;
+		}
+		if ( 0 === strpos( $reference, '/' ) ) {
+			return $origin . self::remove_dot_segments( $reference );
+		}
+		if ( 0 === strpos( $reference, '?' ) ) {
+			return $origin . $path . $reference;
+		}
+		if ( 0 === strpos( $reference, '#' ) ) {
+			return $origin . $path . $query . $reference;
+		}
+		$dir = substr( $path, 0, (int) strrpos( $path, '/' ) + 1 );
+		return $origin . self::remove_dot_segments( $dir . $reference );
+	}
+
+	/**
+	 * Remove dot segments from the path of an absolute URL that has an authority.
+	 *
+	 * @param string $url Absolute URL.
+	 * @return string
+	 */
+	private static function clean_absolute( string $url ): string {
+		if ( 1 !== preg_match( '#^([A-Za-z][A-Za-z0-9+.\-]*://[^/?\#]*)(.*)$#s', $url, $m ) ) {
+			return $url;
+		}
+		return $m[1] . self::remove_dot_segments( $m[2] );
+	}
+
+	/**
+	 * Remove "." and ".." segments from a path that may carry a query or fragment (RFC 3986 section 5.2.4).
+	 *
+	 * @param string $reference Path, optionally followed by ?query or #fragment.
+	 * @return string
+	 */
+	private static function remove_dot_segments( string $reference ): string {
+		$cut    = strcspn( $reference, '?#' );
+		$path   = substr( $reference, 0, $cut );
+		$suffix = (string) substr( $reference, $cut );
+		$output = array();
+		$parts  = explode( '/', $path );
+		$last   = count( $parts ) - 1;
+		foreach ( $parts as $i => $segment ) {
+			if ( '.' === $segment || '..' === $segment ) {
+				if ( '..' === $segment && count( $output ) > 1 ) {
+					array_pop( $output );
+				}
+				if ( $i === $last ) {
+					$output[] = '';
+				}
+				continue;
+			}
+			$output[] = $segment;
+		}
+		$clean = implode( '/', $output );
+		if ( '' === $clean || '/' !== $clean[0] ) {
+			$clean = '/' . ltrim( $clean, '/' );
+		}
+		return $clean . $suffix;
 	}
 }
