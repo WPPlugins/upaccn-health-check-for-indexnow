@@ -4,7 +4,7 @@ Tags: indexnow, bing, seo, indexing, site health
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.0
+Stable tag: 2.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -26,7 +26,7 @@ The plugin can:
 * Check the tested page for obvious `noindex` evidence and for a canonical tag that points to a different URL, a common reason why a submitted page is never indexed.
 * Send one administrator-triggered test notification for the tested page to the generic IndexNow endpoint when prerequisites pass.
 * Explain HTTP 200, 202, 400, 403, 422, 429, transport failures, and unexpected responses in plain language.
-* Copy a privacy-conscious support report without exposing the diagnostic key.
+* Preview, copy, or download an **anonymous closed-schema indexing configuration check summary** (plain text or self-contained offline HTML) for your SEO team, agency, or host support — using vetted status labels, numeric check counts and HTTP codes, UTC timestamps, fixed troubleshooting steps, and an explicit note that IndexNow is not proof of Google indexing. Site hostname and tool credit are separate opt-ins, both off by default.
 * Show the last live test in **Tools → Site Health**, so a failed or outdated IndexNow check appears next to other site problems. The Site Health check only reads the saved result and sends no request.
 
 Nothing runs automatically. Opening the dashboard makes no outbound request. The live test only runs after an administrator explicitly clicks **Run live IndexNow test**.
@@ -51,7 +51,7 @@ IndexNow is a third-party protocol/service operated by its sponsors and particip
 * IndexNow documentation: https://www.indexnow.org/documentation
 * IndexNow terms and privacy information: https://www.indexnow.org/terms
 
-Before contacting IndexNow, the live test also makes HTTPS requests to this WordPress site's own public diagnostic-key URL and public homepage. Those are requests back to the site being diagnosed, not third-party telemetry.
+Before contacting IndexNow, the live test also makes HTTPS requests to this WordPress site's own public diagnostic-key URL and public homepage. Those are requests back to the site being diagnosed, not third-party telemetry. Generating, copying, or downloading a check summary is completely local and makes no network requests.
 
 == Installation ==
 
@@ -89,6 +89,10 @@ No. Activation and dashboard viewing are local-only. The explicit live test requ
 
 Only the tested page URL, its hostname, the plugin-generated diagnostic key, and the public key-location URL required by the IndexNow protocol. See the External services section above for links to IndexNow documentation and terms/privacy information.
 
+= What is included in the shareable check summary? =
+
+By default, the shareable summary is completely anonymous and uses a strict closed schema: vetted pass/review/critical labels, numeric check counts and HTTP response codes, UTC timestamps, fixed troubleshooting steps, and a clear reminder that IndexNow is not used by Google and HTTP 200 is not indexing proof. Site hostname, page URLs, canonical URLs, diagnostic key, key path, plugin names, WordPress/PHP versions, and raw provider messages are omitted by default. Two separate optional checkboxes (both off by default) let an administrator explicitly opt in to add the site hostname only or the ModelGain tool credit and link. Recipients can open the downloaded HTML file offline in any browser without signing in.
+
 == Screenshots ==
 
 1. Tools > IndexNow Health showing local routing checks, the virtual diagnostic key route, and detected IndexNow integrations.
@@ -97,10 +101,20 @@ Only the tested page URL, its hostname, the plugin-generated diagnostic key, and
 
 == Upgrade Notice ==
 
+= 2.1.0 =
+Preview, copy, or download an anonymous closed-schema HTML indexing configuration check summary with fixed troubleshooting steps for your SEO team or agency. Local-only; site hostname and tool credit are separate opt-ins, both off by default. Your saved results and diagnostic key are kept.
+
 = 2.0.0 =
 Test the homepage or a recently updated published post or page, and see when a canonical tag sends search engines to a different URL. Your saved results and diagnostic key are kept.
 
 == Changelog ==
+
+= 2.1.0 =
+* New: anonymous closed-schema shareable indexing configuration check summary under Tools → IndexNow Health, with an on-screen preview, copyable plain-text output, and a self-contained offline HTML download (zero external requests, zero scripts, print-ready with `@page { margin: 0 }` so browser URL headers/footers stay suppressed).
+* New: numeric check summary (passed/review/critical/not tested counts) and fixed troubleshooting steps selected strictly from structured check outcomes and HTTP status codes.
+* New: explicit notice in both the dashboard and shared summaries clarifying that IndexNow is used by participating search engines (such as Bing and Yandex, not Google) and that HTTP 200 confirms receipt rather than indexing proof.
+* Privacy & compliance: default shared summaries (preview, clipboard, HTML title/body, and date-only filename) omit site hostname, page URLs, canonical URLs, diagnostic key, key path, plugin names, WordPress/PHP versions, and raw provider messages by construction. Two separate optional checkboxes — site hostname only and ModelGain tool credit/links — are both off by default.
+* Security: HTML summary downloads and live preview refreshes require `manage_options` capability and a valid WordPress nonce, send `Content-Security-Policy: default-src 'none'` and `X-Content-Type-Options: nosniff`, and make zero outbound requests.
 
 = 2.0.0 =
 * New: choose the homepage or one of the 20 most recently updated published posts or pages for the live test. Drafts, private and password-protected content are never offered or sent.

@@ -28,6 +28,13 @@ final class Admin_Page {
 	private Health_Checker $checker;
 
 	/**
+	 * Summary builder.
+	 *
+	 * @var Summary_Builder
+	 */
+	private Summary_Builder $summary;
+
+	/**
 	 * WordPress hook suffix.
 	 *
 	 * @var string
@@ -41,6 +48,7 @@ final class Admin_Page {
 	 */
 	public function __construct( Health_Checker $checker ) {
 		$this->checker = $checker;
+		$this->summary = new Summary_Builder();
 	}
 
 	/**
@@ -52,6 +60,8 @@ final class Admin_Page {
 		add_action( 'admin_menu', array( $this, 'add_page' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_post_indexsentry_run_probe', array( $this, 'run_probe' ) );
+		add_action( 'admin_post_indexsentry_download_summary', array( $this, 'download_summary' ) );
+		add_action( 'admin_post_indexsentry_preview_summary', array( $this, 'preview_summary' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( ADTODO_INDEXSENTRY_FILE ), array( $this, 'action_links' ) );
 	}
 
@@ -128,7 +138,7 @@ final class Admin_Page {
 	 */
 	public function run_probe(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( esc_html__( 'You do not have permission to run this test.', 'upaccn-health-check-for-indexnow' ) );
+			wp_die( esc_html__( 'You do not have permission to run this test.', 'upaccn-health-check-for-indexnow' ), '', array( 'response' => 403 ) );
 		}
 
 		check_admin_referer( 'indexsentry_run_probe' );
@@ -140,13 +150,83 @@ final class Admin_Page {
 	}
 
 	/**
+	 * Return an updated plain-text summary preview for the admin share panel.
+	 *
+	 * Strictly local-only: performs no outbound HTTP requests and avoids embedding
+	 * opt-in site scope or credit strings in default page HTML attributes.
+	 *
+	 * @return void
+	 */
+	public function preview_summary(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have permission to preview this summary.', 'upaccn-health-check-for-indexnow' ), '', array( 'response' => 403 ) );
+		}
+
+		check_admin_referer( 'indexsentry_download_summary' );
+
+		$include_credit    = isset( $_POST['indexsentry_include_credit'] )
+			&& '1' === sanitize_text_field( wp_unslash( $_POST['indexsentry_include_credit'] ) );
+		$include_site_host = isset( $_POST['indexsentry_include_site_host'] )
+			&& '1' === sanitize_text_field( wp_unslash( $_POST['indexsentry_include_site_host'] ) );
+
+		$baseline   = $this->checker->baseline();
+		$last_probe = isset( $baseline['last_probe'] ) && is_array( $baseline['last_probe'] ) ? $baseline['last_probe'] : array();
+		$data       = $this->summary->build_data( $baseline, $last_probe, $include_credit, $include_site_host );
+		$text       = $this->summary->plain_text( $baseline, $last_probe, $include_credit, $include_site_host );
+
+		nocache_headers();
+		wp_send_json_success(
+			array(
+				'text'        => $text,
+				'site_host'   => ! empty( $data['include_site_host'] ) ? (string) $data['site_host'] : '',
+				'credit_text' => ! empty( $data['include_credit'] ) ? (string) $data['credit_text'] : '',
+			)
+		);
+	}
+
+	/**
+	 * Download a portable, self-contained HTML configuration check summary.
+	 *
+	 * Local-only: performs no outbound HTTP requests; both optional site hostname
+	 * and optional tool credit default to off.
+	 *
+	 * @return void
+	 */
+	public function download_summary(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have permission to download this summary.', 'upaccn-health-check-for-indexnow' ), '', array( 'response' => 403 ) );
+		}
+
+		check_admin_referer( 'indexsentry_download_summary' );
+
+		$include_credit    = isset( $_POST['indexsentry_include_credit'] )
+			&& '1' === sanitize_text_field( wp_unslash( $_POST['indexsentry_include_credit'] ) );
+		$include_site_host = isset( $_POST['indexsentry_include_site_host'] )
+			&& '1' === sanitize_text_field( wp_unslash( $_POST['indexsentry_include_site_host'] ) );
+
+		$baseline   = $this->checker->baseline();
+		$last_probe = isset( $baseline['last_probe'] ) && is_array( $baseline['last_probe'] ) ? $baseline['last_probe'] : array();
+		$filename   = $this->summary->filename();
+
+		status_header( 200 );
+		nocache_headers();
+		header( 'Content-Type: text/html; charset=UTF-8' );
+		header( 'Content-Disposition: attachment; filename="' . $filename . '"' );
+		header( 'X-Content-Type-Options: nosniff' );
+		header( "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" );
+
+		$this->summary->render_html( $baseline, $last_probe, $include_credit, $include_site_host );
+		exit;
+	}
+
+	/**
 	 * Render the dashboard.
 	 *
 	 * @return void
 	 */
 	public function render(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( esc_html__( 'You do not have permission to view this page.', 'upaccn-health-check-for-indexnow' ) );
+			wp_die( esc_html__( 'You do not have permission to view this page.', 'upaccn-health-check-for-indexnow' ), '', array( 'response' => 403 ) );
 		}
 
 		$baseline     = $this->checker->baseline();
@@ -154,9 +234,14 @@ final class Admin_Page {
 		$status       = ! empty( $last_probe ) && isset( $last_probe['overall_status'] ) ? (string) $last_probe['overall_status'] : 'Not tested';
 		$status_class = sanitize_html_class( strtolower( str_replace( ' ', '-', $status ) ) );
 		$integrations = isset( $baseline['potential_integrations'] ) && is_array( $baseline['potential_integrations'] ) ? $baseline['potential_integrations'] : array();
-		$report       = $this->support_report( $baseline, $last_probe );
+		$summary_data = $this->summary->build_data( $baseline, $last_probe, false, false );
+		$summary_stat = (string) $summary_data['overall_status'];
+		$summary_cls  = sanitize_html_class( strtolower( str_replace( ' ', '-', $summary_stat ) ) );
+		$counts       = $summary_data['counts'];
+		$report       = $this->summary->plain_text( $baseline, $last_probe, false, false );
 		$posts        = Health_Checker::testable_posts();
 		$last_target  = isset( $last_probe['target']['post_id'] ) ? absint( $last_probe['target']['post_id'] ) : 0;
+		$steps        = isset( $summary_data['troubleshooting'] ) && is_array( $summary_data['troubleshooting'] ) ? $summary_data['troubleshooting'] : array();
 		?>
 		<div class="wrap indexsentry-wrap">
 			<div class="indexsentry-heading">
@@ -217,7 +302,7 @@ final class Admin_Page {
 
 			<section class="indexsentry-panel">
 				<h2><?php esc_html_e( 'Latest live test', 'upaccn-health-check-for-indexnow' ); ?></h2>
-				<p class="description"><?php esc_html_e( 'A live test requests your homepage and the page you chose from this site (following same-site redirects) and, only when prerequisites pass, one request to the generic IndexNow endpoint for the page you chose. Nothing runs automatically.', 'upaccn-health-check-for-indexnow' ); ?></p>
+				<p class="description"><?php esc_html_e( 'A live test requests your diagnostic key URL and the page you chose from this site (following same-site redirects) and, only when prerequisites pass, one request to the generic IndexNow endpoint for the page you chose. Nothing runs automatically.', 'upaccn-health-check-for-indexnow' ); ?></p>
 				<?php if ( empty( $last_probe ) ) : ?>
 					<p><?php esc_html_e( 'No live test has been run yet.', 'upaccn-health-check-for-indexnow' ); ?></p>
 				<?php else : ?>
@@ -236,19 +321,111 @@ final class Admin_Page {
 
 			<section class="indexsentry-panel">
 				<h2><?php esc_html_e( 'What a successful test means', 'upaccn-health-check-for-indexnow' ); ?></h2>
-				<p><?php esc_html_e( 'HTTP 200 means the IndexNow endpoint received the notification. It does not guarantee that Bing, Yandex, or another participating search engine will crawl, index, rank, or show the URL.', 'upaccn-health-check-for-indexnow' ); ?></p>
+				<p><?php esc_html_e( 'IndexNow is used by participating search engines such as Bing, Yandex, Seznam, and Naver — not Google. HTTP 200 confirms only that the IndexNow endpoint received the notification; it does not prove Google indexing, Bing indexing, crawling, or ranking.', 'upaccn-health-check-for-indexnow' ); ?></p>
 			</section>
 
-			<section class="indexsentry-panel">
+			<section class="indexsentry-panel indexsentry-share-panel">
 				<div class="indexsentry-panel__heading">
 					<div>
-						<h2 id="indexsentry-support-report-title"><?php esc_html_e( 'Support report', 'upaccn-health-check-for-indexnow' ); ?></h2>
-						<p class="description"><?php esc_html_e( 'The diagnostic key value is deliberately excluded.', 'upaccn-health-check-for-indexnow' ); ?></p>
+						<h2 id="indexsentry-support-report-title"><?php esc_html_e( 'Shareable check summary', 'upaccn-health-check-for-indexnow' ); ?></h2>
+						<p class="description"><?php esc_html_e( 'Anonymous closed-schema summary by default: site hostname, URLs, diagnostic key, key path, plugin names, software versions, and raw provider messages are omitted unless you explicitly opt in below.', 'upaccn-health-check-for-indexnow' ); ?></p>
 					</div>
-					<button type="button" class="button" data-indexsentry-copy="#indexsentry-support-report"><?php esc_html_e( 'Copy report', 'upaccn-health-check-for-indexnow' ); ?></button>
 				</div>
-				<textarea id="indexsentry-support-report" aria-labelledby="indexsentry-support-report-title" class="large-text code indexsentry-report" rows="14" readonly><?php echo esc_textarea( $report ); ?></textarea>
-				<p class="indexsentry-copy-status" aria-live="polite"></p>
+
+				<div class="indexsentry-preview" aria-label="<?php esc_attr_e( 'Summary preview', 'upaccn-health-check-for-indexnow' ); ?>">
+					<div class="indexsentry-preview__meta">
+						<span class="indexsentry-pill indexsentry-pill--<?php echo esc_attr( $summary_cls ); ?>"><?php echo esc_html( $summary_stat ); ?></span>
+						<span>
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: 1: passed checks, 2: total checks, 3: key verification summary, 4: provider response summary, 5: UTC timestamp. */
+									__( 'Checks: %1$d/%2$d passed · Key: %3$s (key & path omitted) · Provider: %4$s · Checked: %5$s', 'upaccn-health-check-for-indexnow' ),
+									(int) $counts['passed'],
+									(int) $counts['total'],
+									(string) $summary_data['route_summary'],
+									(string) $summary_data['api_summary'],
+									(string) $summary_data['generated_at']
+								)
+							);
+							?>
+						</span>
+					</div>
+
+					<h3 class="indexsentry-preview__subheading"><?php esc_html_e( 'Recommended troubleshooting steps', 'upaccn-health-check-for-indexnow' ); ?></h3>
+					<ol class="indexsentry-steps">
+						<?php foreach ( $steps as $step ) : ?>
+							<li><?php echo esc_html( (string) $step ); ?></li>
+						<?php endforeach; ?>
+					</ol>
+
+					<p class="indexsentry-scope-note">
+						<strong><?php esc_html_e( 'Not Google indexing proof:', 'upaccn-health-check-for-indexnow' ); ?></strong>
+						<?php echo esc_html( (string) $summary_data['scope_notice'] ); ?>
+					</p>
+					<p class="indexsentry-preview__extra" data-indexsentry-host-preview hidden></p>
+					<p class="indexsentry-preview__extra" data-indexsentry-credit-preview hidden></p>
+				</div>
+
+				<label for="indexsentry-support-report" class="indexsentry-field-label"><?php esc_html_e( 'Plain-text summary preview (exact text copied)', 'upaccn-health-check-for-indexnow' ); ?></label>
+				<textarea
+					id="indexsentry-support-report"
+					aria-labelledby="indexsentry-support-report-title"
+					class="large-text code indexsentry-report"
+					rows="18"
+					readonly
+				><?php echo esc_textarea( $report ); ?></textarea>
+
+				<form
+					method="post"
+					action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
+					class="indexsentry-share-form"
+					data-preview-action="indexsentry_preview_summary"
+					data-host-prefix="<?php esc_attr_e( 'Site hostname (explicit opt-in):', 'upaccn-health-check-for-indexnow' ); ?>"
+					data-preview-error="<?php esc_attr_e( 'Could not refresh preview. Download HTML summary still reflects your selections.', 'upaccn-health-check-for-indexnow' ); ?>"
+				>
+					<input type="hidden" name="action" value="indexsentry_download_summary">
+					<?php wp_nonce_field( 'indexsentry_download_summary', '_wpnonce', false ); ?>
+
+					<fieldset class="indexsentry-optins">
+						<legend class="screen-reader-text"><?php esc_html_e( 'Optional additions to shared summary', 'upaccn-health-check-for-indexnow' ); ?></legend>
+
+						<label class="indexsentry-credit-toggle" for="indexsentry-include-site-host">
+							<input
+								type="checkbox"
+								id="indexsentry-include-site-host"
+								name="indexsentry_include_site_host"
+								value="1"
+								data-indexsentry-optin
+							>
+							<span><?php esc_html_e( 'Include site hostname only in shared summary (optional, off by default — leave unchecked to share anonymously)', 'upaccn-health-check-for-indexnow' ); ?></span>
+						</label>
+
+						<label class="indexsentry-credit-toggle" for="indexsentry-include-credit">
+							<input
+								type="checkbox"
+								id="indexsentry-include-credit"
+								name="indexsentry_include_credit"
+								value="1"
+								data-indexsentry-optin
+							>
+							<span><?php esc_html_e( 'Include ModelGain tool credit and link in shared summary (optional, off by default)', 'upaccn-health-check-for-indexnow' ); ?></span>
+						</label>
+					</fieldset>
+
+					<div class="indexsentry-share-actions">
+						<button
+							type="button"
+							class="button button-primary"
+							data-indexsentry-copy="#indexsentry-support-report"
+							data-copied-label="<?php esc_attr_e( 'Summary copied to clipboard.', 'upaccn-health-check-for-indexnow' ); ?>"
+							data-copy-failed-label="<?php esc_attr_e( 'Could not access clipboard. Select the summary text above and copy it manually.', 'upaccn-health-check-for-indexnow' ); ?>"
+						><?php esc_html_e( 'Copy summary', 'upaccn-health-check-for-indexnow' ); ?></button>
+						<button type="submit" class="button"><?php esc_html_e( 'Download HTML summary', 'upaccn-health-check-for-indexnow' ); ?></button>
+						<span class="indexsentry-copy-status" role="status" aria-live="polite"></span>
+					</div>
+					<p class="description"><?php esc_html_e( 'The downloaded HTML file is self-contained, opens offline in any browser without signing in, prints cleanly without browser URL headers, and makes no network requests.', 'upaccn-health-check-for-indexnow' ); ?></p>
+				</form>
 			</section>
 		</div>
 		<?php
@@ -326,79 +503,5 @@ final class Admin_Page {
 			__( 'Last tested: %s', 'upaccn-health-check-for-indexnow' ),
 			wp_date( 'Y-m-d H:i:s T', absint( $probe['tested_at'] ) )
 		);
-	}
-
-	/**
-	 * Build a privacy-conscious support report.
-	 *
-	 * @param array<string,mixed> $baseline Baseline.
-	 * @param array<string,mixed> $probe Last probe.
-	 * @return string
-	 */
-	private function support_report( array $baseline, array $probe ): string {
-		$lines = array(
-			'Upaccn Health Check for IndexNow ' . ADTODO_INDEXSENTRY_VERSION,
-			'Generated: ' . wp_date( 'Y-m-d H:i:s T' ),
-			'WordPress: ' . get_bloginfo( 'version' ),
-			'PHP: ' . PHP_VERSION,
-			'Home URL: ' . ( isset( $baseline['home_url'] ) ? (string) $baseline['home_url'] : '—' ),
-			'Site URL: ' . ( isset( $baseline['site_url'] ) ? (string) $baseline['site_url'] : '—' ),
-			'Search visibility: ' . ( ! empty( $baseline['search_visible'] ) ? 'public' : 'discouraged' ),
-			'Host match: ' . ( ! empty( $baseline['host_match'] ) ? 'yes' : 'no' ),
-			'Scheme match: ' . ( ! empty( $baseline['scheme_match'] ) ? 'yes' : 'no' ),
-			'Diagnostic key route: ' . ( isset( $baseline['key_route_path'] ) ? (string) $baseline['key_route_path'] : '/<diagnostic-key>.txt' ),
-			'Potential integrations: ' . $this->integration_report_line( $baseline ),
-		);
-
-		if ( empty( $probe ) ) {
-			$lines[] = 'Live test: not run';
-		} else {
-			$lines[] = 'Overall: ' . ( isset( $probe['overall_status'] ) ? (string) $probe['overall_status'] : 'Unknown' );
-			$lines[] = 'Reason: ' . ( isset( $probe['overall_reason'] ) ? (string) $probe['overall_reason'] : '' );
-			$lines[] = $this->probe_report_line( 'Key route', isset( $probe['route'] ) && is_array( $probe['route'] ) ? $probe['route'] : array() );
-			$lines[] = 'Tested page: ' . ( isset( $probe['target']['url'] ) ? (string) $probe['target']['url'] : 'homepage' );
-			if ( ! empty( $probe['target']['submitted_url'] ) ) {
-				$lines[] = 'URL sent to IndexNow: ' . (string) $probe['target']['submitted_url'];
-			}
-			$lines[] = $this->probe_report_line( 'Page', isset( $probe['homepage'] ) && is_array( $probe['homepage'] ) ? $probe['homepage'] : array() );
-			if ( ! empty( $probe['homepage']['canonical'] ) ) {
-				$lines[] = 'Canonical points to: ' . (string) $probe['homepage']['canonical'];
-			}
-			$lines[] = $this->probe_report_line( 'IndexNow', isset( $probe['api'] ) && is_array( $probe['api'] ) ? $probe['api'] : array() );
-		}
-
-		$lines[] = '';
-		$lines[] = 'Diagnostic key value intentionally excluded.';
-		$lines[] = 'A successful IndexNow response confirms receipt, not indexing or ranking.';
-
-		return implode( "\n", $lines );
-	}
-
-	/**
-	 * Render potential integrations as one support-report line.
-	 *
-	 * @param array<string,mixed> $baseline Baseline.
-	 * @return string
-	 */
-	private function integration_report_line( array $baseline ): string {
-		$integrations = isset( $baseline['potential_integrations'] ) && is_array( $baseline['potential_integrations'] ) ? $baseline['potential_integrations'] : array();
-		if ( empty( $integrations ) ) {
-			return 'none detected';
-		}
-
-		return implode( ', ', array_map( 'strval', $integrations ) );
-	}
-
-	/**
-	 * Format one probe result for support.
-	 *
-	 * @param string              $label Label.
-	 * @param array<string,mixed> $result Result.
-	 * @return string
-	 */
-	private function probe_report_line( string $label, array $result ): string {
-		$status = isset( $result['status'] ) ? (string) $result['status'] : 'Unknown';
-		$code   = isset( $result['code'] ) ? absint( $result['code'] ) : 0;
-		return 0 < $code ? sprintf( '%1$s: %2$s / HTTP %3$d', $label, $status, $code ) : sprintf( '%1$s: %2$s', $label, $status );
 	}
 }
